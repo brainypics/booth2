@@ -12,7 +12,7 @@
      marker set; the page then reads config.json (the Apps Script link) and the link's ?e=&n=&k=. -->
 <style>
 :root{
-  --accent:#1A1814; --on-accent:#FFFFFF; --bg:#FBF8F3; --card:#FFFFFF; --text:#2A2118; --muted:#7A6E62;
+  --accent:#1A1814; --on-accent:#FFFFFF; --vbtn:#FFFFFF; --on-vbtn:#1A1814; --bg:#FBF8F3; --card:#FFFFFF; --text:#2A2118; --muted:#7A6E62;
   --soft:#EFE8DC; --chip-border:#E6DCCB; --shadow:0 2px 10px rgba(60,40,20,.10);
   --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans","Noto Sans Thai",Inter,system-ui,sans-serif;
   --serif:Georgia,"Times New Roman","Noto Serif","Noto Serif Thai",serif;
@@ -64,12 +64,28 @@ main,#tabbar{position:relative;z-index:1}
 .allbtn[hidden]{display:none}
 .viewer{position:fixed;inset:0;z-index:20;background:rgba(14,11,8,.94);display:none;flex-direction:column;align-items:center;justify-content:center;padding:58px 14px 18px}
 .viewer.open{display:flex}
-.viewer .stage{flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center}
+/* 0.17.5: the big view is a row of slides (native scroll + snap): swipe left / right, stops at both ends */
+.viewer .stage{flex:1;min-height:0;align-self:stretch;margin:0 -14px;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior:contain;scrollbar-width:none}
+.viewer .stage::-webkit-scrollbar{display:none}
+.viewer .slide{flex:0 0 100%;min-width:0;height:100%;padding:0 14px;display:flex;align-items:center;justify-content:center;scroll-snap-align:center;scroll-snap-stop:always}
 .viewer img,.viewer video{max-width:100%;max-height:100%;border-radius:10px;background:#000}
 .viewer iframe{width:100%;height:100%;max-width:720px;border:0;border-radius:10px;background:#000}
+.viewer .still{position:relative;border:0;padding:0;margin:0;background:#000;border-radius:10px;overflow:hidden;width:min(100%,720px);max-height:100%;aspect-ratio:4/3;cursor:pointer}
+.viewer .still img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 20%;filter:saturate(.85) brightness(.8)}
+.viewer .still span{position:absolute;left:50%;top:50%;width:76px;height:76px;margin:-38px 0 0 -38px;border-radius:50%;background:rgba(255,255,255,.92);display:flex;align-items:center;justify-content:center}
+.viewer .still svg{width:32px;height:32px}
+.viewer .vcount{position:absolute;top:max(18px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);color:#fff;font-weight:600;font-variant-numeric:tabular-nums}
+/* the arrows sit beside Download, never over the picture: on a computer, and on a phone while a video plays
+   (the player keeps the touches, so a swipe on it cannot turn the page) */
+.viewer .vbar{margin-top:14px;width:min(640px,100%);display:flex;align-items:center;gap:10px}
+.viewer .arrow{flex:none;width:52px;height:52px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;display:none;align-items:center;justify-content:center;cursor:pointer}
+.viewer .arrow:disabled{opacity:.25;cursor:default}
+.viewer.playing .arrow{display:flex}
+@media (hover:hover) and (pointer:fine){.viewer .arrow{display:flex}}
+.viewer.single .arrow,.viewer.single .vcount{display:none}
 .viewer .close{position:absolute;top:max(10px,env(safe-area-inset-top));right:12px;width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.14);color:#fff;font-size:26px;line-height:44px;cursor:pointer}
 .viewer .vlabel{position:absolute;top:max(18px,env(safe-area-inset-top));left:18px;color:#fff;font-weight:600}
-.viewer .big{margin-top:14px;width:min(520px,100%);text-align:center;text-decoration:none;background:var(--accent);color:var(--on-accent);font:700 18px var(--sans);padding:15px;border-radius:18px}
+.viewer .big{flex:1;min-width:0;text-align:center;text-decoration:none;background:var(--vbtn);color:var(--on-vbtn);font:700 18px var(--sans);padding:15px;border-radius:18px}
 .viewer .hint{color:#d9cfc2;font-size:13px;margin-top:10px;text-align:center}
 .foot{position:relative;z-index:1;text-align:center;color:var(--muted);font-size:13px;margin:26px 0 0}
 /* 0.17.3 Event gallery: one tile per session (cover = photo A), 40 per page, pager top + bottom, zoom into a session */
@@ -98,9 +114,14 @@ main,#tabbar{position:relative;z-index:1}
 <a class="allbtn" id="allbtn" hidden></a>
 <div class="viewer" id="viewer" role="dialog" aria-modal="true">
   <div class="vlabel" id="vlabel"></div>
+  <div class="vcount" id="vcount"></div>
   <button class="close" id="vclose" aria-label="Close">&times;</button>
   <div class="stage" id="vstage"></div>
-  <a class="big" id="vdl" href="#">Download</a>
+  <div class="vbar">
+    <button class="arrow" id="vprev" aria-label="Previous"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <a class="big" id="vdl" href="#">Download</a>
+    <button class="arrow" id="vnext" aria-label="Next"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
+  </div>
   <div class="hint" id="vhint"></div>
 </div>
 <script>
@@ -127,6 +148,17 @@ function esc(t){ return String(t == null ? "" : t).replace(/[&<>"']/g, function(
 function hexRgb(h){ var n = parseInt(h.slice(1), 16); return [(n>>16)&255, (n>>8)&255, n&255]; }
 function mix(a, b, t){ return "rgb(" + a.map(function(v,i){ return Math.round(v*(1-t) + b[i]*t); }).join(",") + ")"; }
 
+function light(c){ var v = c.map(function(x){ x /= 255; return x <= 0.03928 ? x/12.92 : Math.pow((x+0.055)/1.055, 2.4); }); return 0.2126*v[0] + 0.7152*v[1] + 0.0722*v[2]; }
+function contrast(a, b){ var x = light(a), y = light(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+// 0.17.5 (user 20 Dec): Download in the big view sits on a dark background. A clear accent colour = the button;
+// a dark one would disappear there, so the button turns white with its text in the accent colour.
+function viewerButton(c, accent, darkText){
+  if (contrast(c, [29,26,23]) < 3) return ["#FFFFFF", accent];
+  var ink = [26,24,20], white = [255,255,255];
+  if (contrast(c, darkText ? ink : white) < 3) darkText = !darkText;
+  return [accent, darkText ? "#1A1814" : "#FFFFFF"];
+}
+
 function applyLook(look){
   if (!look) return;
   var r = document.documentElement.style;
@@ -135,6 +167,9 @@ function applyLook(look){
     var lum = (0.2126*c[0] + 0.7152*c[1] + 0.0722*c[2]) / 255;
     r.setProperty("--accent", look.accent);
     r.setProperty("--on-accent", lum > 0.62 ? "#1A1814" : "#FFFFFF");
+    var b = viewerButton(c, look.accent, lum > 0.62);
+    r.setProperty("--vbtn", b[0]);
+    r.setProperty("--on-vbtn", b[1]);
     r.setProperty("--bg", mix([255,255,255], c, 0.06));
     r.setProperty("--soft", mix([255,255,255], c, 0.16));
     r.setProperty("--chip-border", mix([255,255,255], c, 0.28));
@@ -282,7 +317,7 @@ function draw(){
   if ($("gback")) $("gback").onclick = backToGallery;
   Array.prototype.forEach.call(document.querySelectorAll(".chip"), function(b){ b.onclick = function(){ state.filter = b.getAttribute("data-f"); render(); }; });
   Array.prototype.forEach.call(document.querySelectorAll(".tile"), function(t){
-    t.onclick = function(e){ if (e.target.closest(".dl")) return; openViewer(shown[+t.getAttribute("data-i")]); };
+    t.onclick = function(e){ if (e.target.closest(".dl")) return; openViewer(shown.slice(), +t.getAttribute("data-i")); };
   });
   // 0.17.0 (user 10 Dec): no zip, Download all saves every shown file as its own file, one after another.
   // 0.17.3 (user 13 Dec): the gallery grid has none; a session opened from the gallery has Download all
@@ -449,7 +484,13 @@ function closeSession(){
 function backToGallery(){
   if (usedHistory && history.state && history.state.bpSession) history.back(); else closeSession();
 }
-window.addEventListener("popstate", function(){ if (state.tab === "gallery" && state.gsess !== null) closeSession(); });
+window.addEventListener("popstate", function(e){
+  if (viewPop) { viewPop = false; return; }                  // our own history.back() after the X: already closed
+  if (view.list.length) { hideViewer(); return; }            // Back with a big picture open closes only the picture
+  if (e.state && e.state.bpView) return;                     // the browser's Forward: nothing to reopen
+  if (e.state && state.gsess !== null && e.state.bpSession === state.gsess) return;   // back on the open session
+  if (state.tab === "gallery" && state.gsess !== null) closeSession();
+});
 function goPage(p){
   var pages = Math.max(1, Math.ceil(gallerySessions().length / PER_PAGE));
   if (busy || p < 1 || p > pages || p === state.gpage) return;
@@ -482,24 +523,97 @@ function bindTabs(){
   });
 }
 
-function openViewer(it){
-  var st = $("vstage");
-  st.innerHTML = it.kind === "video"
-    ? (it.embed ? '<iframe allow="autoplay; fullscreen" allowfullscreen src="' + esc(it.embed) + '"></iframe>'
-                : '<video controls playsinline autoplay src="' + esc(it.url) + '"></video>')
-    : '<img alt=""' + (CLOUD ? ' referrerpolicy="no-referrer"' : '') + ' src="' + esc(it.view || it.url) + '">';
+// 0.17.5 (user 20 Dec): swipe through the files the filter shows, in the page's order; no loop. The list is a copy,
+// so a poll that redraws the page behind never moves the open picture.
+var view = {list: [], i: 0, aim: null};
+// 0.17.5 (user 20 Dec): the phone's Back button closes the big picture first, then the session, then the page
+var viewHistory = false, viewPop = false;
+function slides(){ return $("vstage").children; }
+function stillHtml(it){
+  return '<button class="still" aria-label="Play video">' + (it.thumb ? '<img alt=""' + (CLOUD ? ' referrerpolicy="no-referrer"' : '') + ' src="' + esc(it.thumb) + '">' : '') + '<span>' + PLAY_ICON + '</span></button>';
+}
+function fillSlide(i){
+  var it = view.list[i], sl = slides()[i];
+  if (!it || !sl || sl.firstChild) return;
+  if (it.kind !== "video") { sl.innerHTML = '<img alt=""' + (CLOUD ? ' referrerpolicy="no-referrer"' : '') + ' src="' + esc(it.view || it.url) + '">'; return; }
+  sl.innerHTML = stillHtml(it);
+  sl.firstChild.onclick = function(){
+    sl.innerHTML = it.embed ? '<iframe allow="autoplay; fullscreen" allowfullscreen src="' + esc(it.embed) + '"></iframe>'
+                            : '<video controls playsinline autoplay src="' + esc(it.url) + '"></video>';
+    $("viewer").classList.add("playing");
+  };
+}
+function showSlide(i){
+  var it = view.list[i], old = view.i;
+  view.i = i;
+  if (old !== i && view.list[old] && view.list[old].kind === "video" && slides()[old]) slides()[old].innerHTML = "";   // stops the video
+  if (old !== i) $("viewer").classList.remove("playing");
+  fillSlide(i); fillSlide(i + 1); fillSlide(i - 1);
   $("vlabel").textContent = it.label;
+  $("vcount").textContent = (i + 1) + " / " + view.list.length;
+  $("vprev").disabled = i === 0;
+  $("vnext").disabled = i === view.list.length - 1;
   $("vdl").href = it.dl;
   $("vdl").textContent = it.kind === "video" ? "Download video" : "Download";
   $("vhint").textContent = IOS ? (it.kind === "video" ? "iPhone: tap Download, then open it from Files and Save Video."
                                   : "iPhone: press and hold the photo, then tap 'Save to Photos'.") : "";
+}
+function goSlide(i){
+  if (i < 0 || i >= view.list.length || i === view.i) return;
+  view.aim = i; showSlide(i);
+  $("vstage").scrollTo({left: i * $("vstage").clientWidth, behavior: REDUCE ? "auto" : "smooth"});
+}
+function openViewer(list, i){
+  if (viewPop) return;                       // the last picture is still leaving the history (a few ms)
+  try { history.pushState({bpView: 1}, ""); viewHistory = true; } catch(e) { viewHistory = false; }
+  view = {list: list, i: i, aim: null};
+  var st = $("vstage");
+  st.innerHTML = list.map(function(){ return '<div class="slide"></div>'; }).join("");
+  $("viewer").classList.remove("playing");
+  $("viewer").classList.toggle("single", list.length < 2);
   $("viewer").classList.add("open");
   document.body.style.overflow = "hidden";
+  showSlide(i);
+  st.scrollLeft = i * st.clientWidth;
 }
-function closeViewer(){ $("viewer").classList.remove("open"); $("vstage").innerHTML = ""; document.body.style.overflow = ""; }
+function hideViewer(){ $("viewer").classList.remove("open", "playing"); $("vstage").innerHTML = ""; view = {list: [], i: 0, aim: null}; document.body.style.overflow = ""; }
+function closeViewer(){
+  if (!view.list.length) return;
+  var mine = viewHistory && history.state && history.state.bpView;
+  hideViewer();
+  if (mine) { viewPop = true; setTimeout(function(){ viewPop = false; }, 600); history.back(); }
+}
+$("vstage").addEventListener("scroll", function(){
+  var w = this.clientWidth;
+  if (!w || !view.list.length) return;
+  var i = Math.max(0, Math.min(view.list.length - 1, Math.round(this.scrollLeft / w)));
+  if (view.aim !== null) { if (i === view.aim) view.aim = null; return; }      // an arrow is still gliding there
+  if (i !== view.i) showSlide(i);
+}, {passive: true});
+// At the first / last file an outward swipe must do nothing: without this the browser takes it as Back and leaves
+// the page (overscroll-behavior alone does not stop it). Zoomed-in pictures can still be moved around.
+var touch0 = null;
+$("vstage").addEventListener("touchstart", function(e){
+  view.aim = null;
+  touch0 = e.touches.length === 1 ? {x: e.touches[0].clientX, y: e.touches[0].clientY} : null;
+}, {passive: true});
+$("vstage").addEventListener("touchmove", function(e){
+  if (!touch0 || e.touches.length !== 1 || !e.cancelable || (window.visualViewport && visualViewport.scale > 1.01)) return;
+  var dx = e.touches[0].clientX - touch0.x, dy = e.touches[0].clientY - touch0.y;
+  if (Math.abs(dx) <= Math.abs(dy)) return;
+  var left = this.scrollLeft, max = this.scrollWidth - this.clientWidth;
+  if ((dx > 0 && left <= 1) || (dx < 0 && left >= max - 1)) e.preventDefault();
+}, {passive: false});
+window.addEventListener("resize", function(){ if (view.list.length) $("vstage").scrollLeft = view.i * $("vstage").clientWidth; });   // phone turned
+$("vprev").onclick = function(){ goSlide(view.i - 1); };
+$("vnext").onclick = function(){ goSlide(view.i + 1); };
 $("vclose").onclick = closeViewer;
-$("viewer").onclick = function(e){ if (e.target === $("viewer") || e.target === $("vstage")) closeViewer(); };
-document.addEventListener("keydown", function(e){ if (e.key === "Escape") closeViewer(); });
+$("viewer").onclick = function(e){ if (e.target === $("viewer") || e.target.classList.contains("slide")) closeViewer(); };
+document.addEventListener("keydown", function(e){
+  if (!view.list.length) return;
+  if (e.key === "Escape") closeViewer();
+  else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); goSlide(view.i + (e.key === "ArrowLeft" ? -1 : 1)); }
+});
 
 function sig(list){ return JSON.stringify((list || []).map(function(it){ return [it.name, it.size]; })); }
 
